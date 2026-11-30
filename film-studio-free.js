@@ -7,7 +7,7 @@ const ffmpeg=require("ffmpeg-static");
 function run(args){return new Promise((resolve,reject)=>{const p=spawn(ffmpeg,["-nostdin","-hide_banner","-loglevel","error","-y",...args],{stdio:["ignore","ignore","pipe"]});let err="";p.stderr.on("data",b=>{err=(err+b).slice(-4000)});const timer=setTimeout(()=>p.kill("SIGKILL"),120000);p.on("error",e=>{clearTimeout(timer);reject(e)});p.on("close",code=>{clearTimeout(timer);code===0?resolve():reject(Error(err||"FFmpeg failed"))});});}
 // Trusted local file paths only; do not expose directly as a public endpoint.
 async function renderFilm({clips,output,audio}){
- if(!Array.isArray(clips)||!clips.length||clips.length>10)throw Error("1-10 clips required");
+ if(!Array.isArray(clips)||!clips.length||clips.length>30)throw Error("1-30 clips required");
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),"ttm-film-"));
  try{
   for(let i=0;i<clips.length;i++){
