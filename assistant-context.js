@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "image-followup-20261025-v2";
+const VERSION = "archive-recall-20261205-v1";
 const MAX_BYTES = 16 * 1024 * 1024;
 
 function documentCorrectionInstructions(text) {
@@ -51,11 +51,17 @@ async function loadRelevantAttachments({scopeId, text, quotedId, supabaseRequest
     line_message_id:x.lineMessageId, created_at:new Date(x.savedAt).toISOString()
   }));
   let rows = [];
-  try { rows = await supabaseRequest(query + "&order=created_at.desc&limit=60", {method:"GET"}) || []; }
-  catch (error) { if (!cached.length) throw error; }
+  // Exhaust the authorized archive, not merely the newest 60 entries.
+  // A failed page is an error, never evidence that an original is absent.
+  for (let offset=0;;offset+=100) {
+    const page=await supabaseRequest(query+"&order=created_at.desc,id.desc&limit=100&offset="+offset,{method:"GET"});
+    if (!Array.isArray(page)) throw Error("Archive search returned invalid data");
+    rows.push(...page);
+    if(page.length<100) break;
+  }
   // Prefer original bytes already received in this scope, even before storage completes.
-  const names = new Set(cached.map(x => x.file_name));
-  const merged = [...cached, ...rows.filter(x => !names.has(x.file_name))]
+  const names = new Set(cached.map(x => x.line_message_id).filter(Boolean));
+  const merged = [...cached, ...rows.filter(x => !names.has(x.line_message_id))]
     .sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const chosen = selectAttachments(merged, text, quotedId);
   const content = [];
@@ -87,7 +93,7 @@ async function loadRelevantAttachments({scopeId, text, quotedId, supabaseRequest
       content.push({type:"input_text",text:`อ่านต้นฉบับ ${row.file_name} ไม่สำเร็จ ให้แจ้งข้อจำกัดตรงไปตรงมา`});
     }
   }
-  if (!chosen.length) content.push({type:"input_text",text:"ไม่พบต้นฉบับที่ตรงคำขอใน 60 ไฟล์ล่าสุดของกลุ่มนี้ ถ้าบริบทมีเพียงสรุป ต้องแจ้งว่าอ้างอิงสรุปและอย่าเดารายละเอียดต้นฉบับ"});
+  if (!chosen.length) content.push({type:"input_text",text:"ไม่พบต้นฉบับที่ตรงคำขอในคลังไฟล์ที่มีสิทธิ์ของกลุ่มนี้ ถ้าบริบทมีเพียงสรุป ต้องแจ้งว่าอ้างอิงสรุปและอย่าเดารายละเอียดต้นฉบับ"});
   return content;
 }
 
