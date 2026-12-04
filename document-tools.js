@@ -1,6 +1,7 @@
 "use strict";
 const XLSX = require("xlsx");
 const PDFDocument = require("pdfkit");
+const fontkit = require("fontkit");
 const {Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType} = require("docx");
 const PptxGenJS = require("pptxgenjs");
 
@@ -76,6 +77,7 @@ async function renderDocument(raw,format,{thaiFont}={}) {
   }else if(format==="xlsx"){
     const wb=XLSX.utils.book_new();const names=new Set();
     const sheets=spec.sheets.length?spec.sheets:[{name:"สรุป",rows:[[spec.title],...spec.sections.map(x=>[x.heading,x.text])]}];
+    if(!sheets.some(s=>s.rows.some(row=>row.some(v=>v!=="" && v!==null)))) throw Error("Excel document has no cell data");
     for(const [i,sheet] of sheets.entries()){
       let name=sheet.name.replace(/[\\/\[\]*?:]/g,"_").slice(0,26)||"Sheet";
       if(names.has(name))name+="_"+(i+1);names.add(name);
@@ -84,7 +86,15 @@ async function renderDocument(raw,format,{thaiFont}={}) {
     }
     bytes=Buffer.from(XLSX.write(wb,{type:"buffer",bookType:"xlsx"}));mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   }else if(format==="pdf"){
+    if(!spec.sections.some(s=>s.text.trim()) && !spec.sheets.some(s=>s.rows.some(r=>r.some(v=>String(v).trim()))))
+      throw Error("PDF has no body content");
     if(!thaiFont)throw Error("Thai PDF font is unavailable");
+    const font=Buffer.isBuffer(thaiFont)?fontkit.create(thaiFont):fontkit.openSync(thaiFont);
+    const text=[spec.title,...spec.sections.flatMap(s=>[s.heading,s.text]),...spec.sheets.flatMap(s=>[s.name,...s.rows.flat()])].join(" | ");
+    for(const char of new Set(text)) {
+      if (!/\s|\p{Cf}|\uFE0F/u.test(char) && !font.hasGlyphForCodePoint(char.codePointAt(0)))
+        throw Error("PDF font cannot display "+char);
+    }
     bytes=await new Promise((resolve,reject)=>{
       const doc=new PDFDocument({size:"A4",margin:45,info:{Title:spec.title,Author:"Art TTM"}}),chunks=[];
       doc.on("data",c=>chunks.push(c));doc.on("error",reject);doc.on("end",()=>resolve(Buffer.concat(chunks)));

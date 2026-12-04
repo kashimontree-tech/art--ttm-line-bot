@@ -53,8 +53,13 @@ async function loadRelevantAttachments({scopeId, text, quotedId, supabaseRequest
   let rows = [];
   // Exhaust the authorized archive, not merely the newest 60 entries.
   // A failed page is an error, never evidence that an original is absent.
-  for (let offset=0;;offset+=100) {
-    const page=await supabaseRequest(query+"&order=created_at.desc,id.desc&limit=100&offset="+offset,{method:"GET"});
+  for (let offset=0;!(quotedId && cached.some(r=>String(r.line_message_id)===String(quotedId)));offset+=100) {
+    let page;
+    try { page=await supabaseRequest(query+"&order=created_at.desc,id.desc&limit=100&offset="+offset,{method:"GET"}); }
+    catch(error) {
+      if (quotedId && cached.length) return [{type:"input_text",text:"คลังต้นฉบับไม่พร้อมใช้งาน ยังตรวจภาพที่ตอบกลับไม่ได้"}];
+      throw error;
+    }
     if (!Array.isArray(page)) throw Error("Archive search returned invalid data");
     rows.push(...page);
     if(page.length<100) break;
@@ -112,4 +117,9 @@ function splitLineText(text) {
   return parts.length ? parts : [{type:"text",text:"ระบบยังไม่มีคำตอบ กรุณาลองใหม่ครับ"}];
 }
 
-module.exports = {VERSION, loadContextParts, reasoningOptions, selectAttachments, loadRelevantAttachments, splitLineText, documentCorrectionInstructions};
+function memoryKeywords(request) {
+  const skip=new Set(["อาร์ต","ช่วย","หน่อย","ข้อมูล","สำหรับ","ต้องการ","เท่าไหร่","เท่าไร","ครับ","ค่ะ","สร้าง","สรุป","ล่าสุด","ไฟล์","ภาพ","เดิม","ส่ง","ทำ"]);
+  return [...new Set([...new Intl.Segmenter("th",{granularity:"word"}).segment(String(request||""))]
+    .map(s=>s.segment).filter(t=>/^[\p{L}\p{M}0-9]{2,40}$/u.test(t)&&!/^\d+$/.test(t)&&!skip.has(t)))].slice(0,8);
+}
+module.exports = {memoryKeywords,VERSION, loadContextParts, reasoningOptions, selectAttachments, loadRelevantAttachments, splitLineText, documentCorrectionInstructions};

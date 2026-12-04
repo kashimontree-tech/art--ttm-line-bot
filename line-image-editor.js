@@ -1,50 +1,33 @@
 "use strict";
-// Edit an already archived LINE image with the OpenAI Images Edit API.
-// Intentionally scoped to the current chat; do not expose images from other groups.
-module.exports = async function editLastLineImage({scopeId,instruction,displayName,liveFileCache,supabaseRequest,downloadSupabaseFile,uploadSupabaseFile,saveFileMemory,createSupabaseSignedUrl,openaiKey}) {
-  if (!openaiKey) throw new Error("OPENAI_API_KEY missing");
-  const cache=liveFileCache.get(String(scopeId))||[];
-  const wantsLogo=/โลโก้|logo/i.test(instruction||"") && !/ไม่(?:ต้อง)?ใส่โลโก้|ตัดโลโก้|ลบโลโก้/.test(instruction||"");
-  let source=cache.find(x=>/^image\/(png|jpeg|webp)$/.test(x.mime||"") && x.bytes);
-  if (!source) {
-    const rows=await supabaseRequest("line_memories?select=file_name,mime_type,storage_bucket,storage_path,created_at"+
-      "&scope_id=eq."+encodeURIComponent(scopeId)+"&storage_path=not.is.null&order=created_at.desc&limit=60",{method:"GET"});
-    const item=(rows||[]).find(x=>/^image\/(png|jpeg|webp)$/.test(x.mime_type||"")&&x.storage_bucket&&x.storage_path);
-    if (item) source={fileName:item.file_name,mime:item.mime_type,bytes:await downloadSupabaseFile(item.storage_bucket,item.storage_path)};
+const {originals,renderLineImage,companyLogo}=require("./image-delivery");
+const sharp=require("sharp");
+
+module.exports=async function editLineImages(job,deps,publish) {
+  const p=job.payload;
+  const {chosen,issue}=await originals(job,deps);
+  if (issue) return {messages:[{type:"text",text:issue}]};
+  const logo=/โลโก้|logo/i.test(p.text) && !/(?:ลบ|ตัด|เอาออก|ไม่(?:ต้อง)?ใส่)\s*(?:โลโก้|logo)/i.test(p.text);
+  if (logo && !/TTM|ทีทีเอ็ม|โลโก้(?:บริษัท|ทอง|วงกลม)/i.test(p.text))
+    return {messages:[{type:"text",text:"กรุณาระบุแบรนด์ของโลโก้ที่ต้องการ เพื่อใช้ไฟล์ต้นฉบับให้ตรงงาน"}]};
+  const logoOnly=logo && /(?:ใส่|เพิ่ม|วาง|ติด)\s*(?:เฉพาะ|แค่)?\s*(?:โลโก้|logo)/i.test(p.text)
+    && !/(?:เปลี่ยน|แก้ข้อความ|ตัด|จัดหน้า|ออกแบบ|ปรับ|ลบ|แต่ง|โปสเตอร์|ใส่ข้อความ|เพิ่มข้อความ|เขียน|และ|แล้วก็)/u.test(p.text);
+  const results=[];
+  for (const source of chosen) {
+    let bytes=source.bytes||await deps.downloadSupabaseFile(source.bucket,source.path);
+    if (!p.resend && !logoOnly) {
+      if (bytes.length>20*1024*1024) throw Error("Source image exceeds editing limit");
+      const fd=new FormData();
+      fd.append("model",process.env.OPENAI_IMAGE_EDIT_MODEL||"gpt-image-1.5");
+      fd.append("prompt","Edit only the requested elements of this supplied photograph. Preserve its subject and text. Do not draw a new logo; any requested company badge is composited separately. Request: "+p.text);
+      fd.append("image[]",new Blob([await sharp(bytes).png().toBuffer()],{type:"image/png"}),"source.png");
+      const response=await (deps.fetchImpl||fetch)("https://api.openai.com/v1/images/edits",{method:"POST",headers:{Authorization:"Bearer "+deps.key},body:fd,signal:AbortSignal.timeout(180000)});
+      if (!response.ok) throw Error("Image edit failed: "+response.status);
+      const data=await response.json();
+      if (!data.data?.[0]?.b64_json) throw Error("Edited image missing");
+      bytes=Buffer.from(data.data[0].b64_json,"base64");
+    }
+    const pair=await renderLineImage(bytes,!p.resend && logo?companyLogo:null,p.text);
+    results.push(await publish(pair,results.length+1,"ต้นฉบับ "+source.name));
   }
-  if (!source) return {text:(displayName||"พี่")+"ครับ ยังไม่พบรูปต้นฉบับที่เก็บไว้ใน LINE กลุ่มนี้ กรุณาส่งรูปเข้ากลุ่มก่อนครับ"};
-  if (source.bytes.length>20*1024*1024) return {text:(displayName||"พี่")+"ครับ รูปต้นฉบับมีขนาดเกิน 20 MB กรุณาส่งรูปที่เล็กลงครับ"};
-  const prompt=String(instruction||"").replace(/(?:^|\s)@?อาร์ต(?:\s*TTM)?/gi,"").trim().slice(0,3000);
-  // Locate a separately provided TTM logo in this same group's archive.
-  // A command that said "save logo permanently" does not itself persist an image
-  // unless the attachment was successfully archived.
-  let logo=null;
-  if (wantsLogo) {
-    const rows=await supabaseRequest("line_memories?select=file_name,mime_type,storage_bucket,storage_path,text_content,created_at"+
-      "&scope_id=eq."+encodeURIComponent(scopeId)+"&storage_path=not.is.null&order=created_at.desc&limit=150",{method:"GET"});
-    const candidates=(rows||[]).filter(x=>/^image\/(png|jpeg|webp)$/i.test(x.mime_type||"")&&x.storage_bucket&&x.storage_path);
-    // Only an explicitly labeled logo may be used as a logo reference.
-    const named=candidates.find(x=>/ttm.*(?:logo|โลโก้)|(?:logo|โลโก้).*ttm|logo|โลโก้/i.test((x.file_name||"")+" "+(x.text_content||"")));
-    const selected=named;
-    if (!selected) return {text:(displayName||"พี่")+"ครับ พบรูปสำหรับแก้ไขแล้ว แต่ยังหาไฟล์โลโก้ TTM แยกจากรูปต้นฉบับในกลุ่มนี้ไม่พบ กรุณาส่งรูปโลโก้เข้ากลุ่มอีกครั้งครับ"};
-    logo={fileName:selected.file_name,mime:selected.mime_type,bytes:await downloadSupabaseFile(selected.storage_bucket,selected.storage_path)};
-  }
-  const fd=new FormData();
-  fd.append("model",process.env.OPENAI_IMAGE_EDIT_MODEL||"gpt-image-1.5");
-  fd.append("prompt","Edit the uploaded original image as the user requests, preserving essential dimensions, labels, objects, and legible text as much as possible. Never invent official logos, seals or construction measurements. If a second input image is supplied, it is the TTM logo asset. Reproduce that supplied logo precisely as an overlay without inventing or redrawing it. User request (Thai): "+prompt);
-  fd.append("size","auto");
-  fd.append("quality","medium");
-  fd.append("image[]",new Blob([source.bytes],{type:source.mime||"image/png"}),source.fileName||"source.png");
-  if (logo) fd.append("image[]",new Blob([logo.bytes],{type:logo.mime||"image/png"}),logo.fileName||"ttm-logo.png");
-  const resp=await fetch("https://api.openai.com/v1/images/edits",{method:"POST",headers:{Authorization:"Bearer "+openaiKey},body:fd});
-  if (!resp.ok) throw new Error("Image edits API "+resp.status+": "+(await resp.text()).slice(0,300));
-  const data=await resp.json();
-  const b64=data?.data?.[0]?.b64_json;
-  if (!b64) throw new Error("Image edits API returned no image");
-  const bytes=Buffer.from(b64,"base64");
-  const filename="Art_TTM_edited_"+Date.now()+".png";
-  const stored=await uploadSupabaseFile(bytes,scopeId,"ai-image-edit",filename,"image/png");
-  await saveFileMemory({scopeId,userId:null,displayName:"Art TTM",source:{type:"bot"},fileName:filename,lineMessageId:null,openaiFileId:null,mime:"image/png",summary:"Edited from "+source.fileName+"; "+prompt,storageBucket:stored.bucket,storagePath:stored.storagePath});
-  const url=await createSupabaseSignedUrl(stored.bucket,stored.storagePath,3600);
-  return {url,fileName:filename,text:(displayName||"พี่")+"ครับ แก้ภาพจากต้นฉบับในกลุ่มนี้เสร็จแล้วครับ\n"+filename+"\n"+url+"\nลิงก์ใช้ได้ 1 ชั่วโมงครับ"};
+  return {fileName:results[0].fileName,url:results[0].url,messages:results.map(r=>r.message)};
 };

@@ -161,9 +161,9 @@ function getAiJobs() {
     aiGenerators=generationTools.createGenerationHandlers({
       key:CLEAN_OPENAI_KEY,supabaseRequest,downloadSupabaseFile,uploadSupabaseFile,saveFileMemory,
       createSupabaseSignedUrl,getThaiPdfFont,liveFileCache,saveMessage,
-      loadContext:async scope => (await assistantContext.loadContextParts([
+      loadContext:async (scope,request) => (await assistantContext.loadContextParts([
         ()=>loadRecentContext(scope),()=>loadMemberContext(scope),
-        ()=>loadLongTermMemory(scope),()=>loadApprovedTtmKnowledge()
+        ()=>loadLongTermMemory(scope,request),()=>loadApprovedTtmKnowledge()
       ])).join("\n\n")
     });
     aiJobQueue=require("./background-jobs").createJobQueue({supabaseRequest,handlers:aiGenerators,token:CLEAN_LINE_TOKEN});
@@ -329,6 +329,8 @@ async function downloadLineContent(messageId) {
 }
 
 async function uploadSupabaseFile(bytes, scopeId, messageId, fileName, mime) {
+  if (!/^\d+$/.test(String(messageId)) && /\.(?:xlsx|pdf)$/i.test(fileName))
+    await require("./document-checks").checkBytes(bytes,fileName);
   const safeScope = String(scopeId || "unknown").replace(/[^a-zA-Z0-9._-]/g, "_");
   const safeName = String(fileName || "document").replace(/[^a-zA-Z0-9._-]/g, "_");
   const storagePath = `${safeScope}/${Date.now()}-${messageId || "msg"}-${safeName}`;
@@ -1010,24 +1012,32 @@ async function processTextEvent(event) {
     await replyMessage(event.replyToken,await getAiJobs().status(scopeId));return;
   }
   const format=documentTools.requestedDocument(userText);
+  const resendImage=require("./image-delivery").wantsOriginal(userText);
+  const sendImageResult=/^(?:@?อาร์ต\s*)?(?:ขอ|ส่ง)(?:เป็น)?(?:รูป|ภาพ)(?:ภาพ)?(?:ในแชต|มาเลย|ให้พี่|ที่ทำเสร็จ)(?:เลย|ด้วย|ค่ะ|ครับ|นะ|อาร์ต|\s)*$/iu.test(userText);
   // A short follow-up must inspect the stored job, never ask the chat model
   // to guess whether a file exists or whether it can create one.
-  if(!format&&require("./background-jobs").wantsJobFollowup(userText)){
-    try{await replyMessages(event.replyToken,await getAiJobs().followup(scopeId,userId));}
+  if(!format&&!resendImage&&(sendImageResult||require("./background-jobs").wantsJobFollowup(userText))){
+    try{
+      const messages=await getAiJobs().followup(scopeId,userId,sendImageResult);
+      if (messages.length<=5) await replyMessages(event.replyToken,messages);
+      else if (await require("./background-jobs").pushBatches(scopeId,event.message.id,messages,CLEAN_LINE_TOKEN,fetch))
+        throw Error("LINE follow-up batch delivery incomplete");
+    }
     catch(error){console.error("AI job follow-up failed",error.message);await replyMessage(event.replyToken,"ยังตรวจสถานะงานไม่ได้ครับ กรุณาพิมพ์ ‘อาร์ต งานล่าสุด’ อีกครั้ง");}
     return;
   }
-  const imageEditCommand = /(?:แก้|ปรับ|ตกแต่ง|แต่ง|จัดหน้า|เพิ่ม|เปลี่ยน|ทำให้).{0,90}(?:รูป|ภาพ|โลโก้|สี|พื้นหลัง|แบบ)|(?:รูป|ภาพ).{0,90}(?:แก้|ปรับ|แต่ง)/iu.test(String(userText||""));
+  const imageEditCommand = /(?:แก้|ปรับ|ตกแต่ง|แต่ง|จัดหน้า|ใส่|วาง|ติด|เพิ่ม|เปลี่ยน|ทำให้).{0,90}(?:รูป|ภาพ|โลโก้|สี|พื้นหลัง|แบบ)|(?:รูป|ภาพ).{0,90}(?:แก้|ปรับ|แต่ง)/iu.test(String(userText||""));
   const analyzeClip=require("./video-analysis").wantsVideoAnalysis(userText);
-  const jobKind=translation.isRequest(userText)?null:analyzeClip?"video":format?"document":generationTools.wantsWebSearch(userText)?"web":generationTools.wantsVideo(userText)?"video":generationTools.wantsTranscription(userText)?"audio":(imageEditCommand||generationTools.wantsNewImage(userText))?"image":null;
+  const jobKind=translation.isRequest(userText)?null:analyzeClip?"video":format?"document":resendImage?"image":generationTools.wantsWebSearch(userText)?"web":generationTools.wantsVideo(userText)?"video":generationTools.wantsTranscription(userText)?"audio":(imageEditCommand||generationTools.wantsNewImage(userText))?"image":null;
   if(jobKind){
     try {
       const job=await getAiJobs().enqueue({scopeId,requesterId:userId,messageId:event.message.id,kind:jobKind,
-        payload:{text:userText,displayName,format,analyze:analyzeClip,edit:!format&&imageEditCommand,quotedId:event.message.quotedMessageId}});
+        payload:{text:userText,displayName,format,analyze:analyzeClip,resend:resendImage&&!imageEditCommand,edit:!format&&imageEditCommand,quotedId:event.message.quotedMessageId}});
+      if(job) void getAiJobs().tick();
+      const estimate=job?await getAiJobs().estimate(scopeId,jobKind,format):"";
       await replyMessage(event.replyToken,job
-        ? `${displayName||"พี่"}ครับ รับงานแล้ว รหัส ${job.id}\nอาร์ตจะส่งผลกลับในห้องนี้เมื่อเสร็จ ตรวจด้วย “อาร์ต งานล่าสุด” ได้ครับ`
+        ? `${displayName||"พี่"}ครับ รับงานแล้ว รหัส ${job.id}\nอาร์ตจะส่งผลกลับในห้องนี้เมื่อเสร็จ ตรวจด้วย “อาร์ต งานล่าสุด” ได้ครับ\n${estimate}`
         : "คำสั่งนี้อยู่ในคิวแล้วครับ พิมพ์ ‘อาร์ต งานล่าสุด’ เพื่อตรวจสถานะ");
-      void getAiJobs().tick();
     }catch(error){console.error("AI job intake failed",error.message);await replyMessage(event.replyToken,"ยังรับงานเข้าคิวไม่สำเร็จครับ กรุณาลองใหม่");}
     return;
   }
@@ -1040,7 +1050,7 @@ async function processTextEvent(event) {
     [recentContext, memberContext, longTermMemory, approvedCompanyKnowledge] = await assistantContext.loadContextParts([
       () => loadRecentContext(scopeId),
       () => loadMemberContext(scopeId),
-      () => loadLongTermMemory(scopeId),
+      () => loadLongTermMemory(scopeId,userText),
       () => loadApprovedTtmKnowledge(),
     ]);
   } catch (error) {
@@ -1340,13 +1350,22 @@ async function loadApprovedTtmKnowledge() {
     String(x.content||"").slice(0,8000)+"\nแหล่งอ้างอิง: "+String(x.source_reference||"")).join("\n---\n").slice(0,60000);
 }
 
-async function loadLongTermMemory(scopeId) {
+async function loadLongTermMemory(scopeId,request) {
   const rows = (await supabaseRequest(
     "line_memories?select=display_name,memory_text,text_content,created_at" +
       `&scope_id=eq.${encodeURIComponent(scopeId)}&order=created_at.desc&limit=50`,
     { method: "GET" }
   )) || [];
-  return rows.reverse().map((m) =>
+  const terms=assistantContext.memoryKeywords(request);
+  const matches=terms.length?await supabaseRequest("line_memories?select=display_name,memory_text,text_content,created_at&scope_id=eq."+
+    encodeURIComponent(scopeId)+"&message_type=in.(text,memory)&or=("+terms.map(term=>"text_content.ilike.*"+encodeURIComponent(term)+"*").join(",")+
+    ")&order=created_at.desc&limit=20",{method:"GET"}).catch(()=>[]):[];
+  const seen=new Set();
+  return [...rows,...(matches||[])].sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)).filter(r=>{
+    const key=r.created_at+"|"+r.display_name+"|"+(r.memory_text||r.text_content);
+    if(seen.has(key))return false;
+    seen.add(key);return true;
+  }).map((m) =>
     `${m.created_at || ""} ${m.display_name || "ผู้ใช้"}: ${m.memory_text || m.text_content || ""}`
   ).filter((x) => !x.endsWith(": ")).join("\n").slice(-16000);
 }
