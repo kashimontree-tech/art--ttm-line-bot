@@ -78,9 +78,11 @@ async function renderDocument(raw,format,{thaiFont}={}) {
     const wb=XLSX.utils.book_new();const names=new Set();
     const sheets=spec.sheets.length?spec.sheets:[{name:"สรุป",rows:[[spec.title],...spec.sections.map(x=>[x.heading,x.text])]}];
     if(!sheets.some(s=>s.rows.some(row=>row.some(v=>v!=="" && v!==null)))) throw Error("Excel document has no cell data");
-    for(const [i,sheet] of sheets.entries()){
-      let name=sheet.name.replace(/[\\/\[\]*?:]/g,"_").slice(0,26)||"Sheet";
-      if(names.has(name))name+="_"+(i+1);names.add(name);
+    for(const sheet of sheets){
+      const stem=sheet.name.replace(/[\\/\[\]*?:]/g,"_").slice(0,26)||"Sheet";
+      let name=stem;
+      for(let suffix=2;names.has(name.toLowerCase());suffix++) name=stem+"_"+suffix;
+      names.add(name.toLowerCase());
       const ws=XLSX.utils.aoa_to_sheet(sheet.rows);ws["!cols"]=Array.from({length:Math.max(1,...sheet.rows.map(x=>x.length))},()=>({wch:28}));
       XLSX.utils.book_append_sheet(wb,ws,name);
     }
@@ -90,7 +92,8 @@ async function renderDocument(raw,format,{thaiFont}={}) {
       throw Error("PDF has no body content");
     if(!thaiFont)throw Error("Thai PDF font is unavailable");
     const font=Buffer.isBuffer(thaiFont)?fontkit.create(thaiFont):fontkit.openSync(thaiFont);
-    const text=[spec.title,...spec.sections.flatMap(s=>[s.heading,s.text]),...spec.sheets.flatMap(s=>[s.name,...s.rows.flat()])].join(" | ");
+    const columnSeparator=font.hasGlyphForCodePoint(0x7c)?"  |  ":"    ";
+    const text=[spec.title,...spec.sections.flatMap(s=>[s.heading,s.text]),...spec.sheets.flatMap(s=>[s.name,...s.rows.map(row=>row.map(String).join(columnSeparator))])].join("\n");
     for(const char of new Set(text)) {
       if (!/\s|\p{Cf}|\uFE0F/u.test(char) && !font.hasGlyphForCodePoint(char.codePointAt(0)))
         throw Error("PDF font cannot display "+char);
@@ -103,7 +106,7 @@ async function renderDocument(raw,format,{thaiFont}={}) {
         if(section.heading && section.heading.trim()!==spec.title.trim())doc.fontSize(15).fillColor("#17533D").text(section.heading);
         doc.fontSize(12).fillColor("#202C25").text(section.text,{lineGap:5});doc.moveDown();
       }
-      for(const sheet of spec.sheets){doc.fontSize(15).text(sheet.name);for(const row of sheet.rows)doc.fontSize(10).text(row.map(String).join("  |  "),{lineGap:4});doc.moveDown();}
+      for(const sheet of spec.sheets){doc.fontSize(15).text(sheet.name);for(const row of sheet.rows)doc.fontSize(10).text(row.map(String).join(columnSeparator),{lineGap:4});doc.moveDown();}
       doc.end();
     });mime="application/pdf";
   }else throw Error("Unsupported document format");

@@ -98,6 +98,10 @@ function createJobQueue({supabaseRequest,handlers,token,fetchImpl=fetch,log=cons
       if(job.result.url&&Date.now()-Date.parse(job.created_at)>23*3600000){
         return splitLineText("งานนี้สร้างเสร็จแล้วครับ ไฟล์: "+(job.result.fileName||"")+"\nลิงก์เดิมอาจหมดอายุ กรุณาขอไฟล์จากคลังด้วยชื่อไฟล์นี้ครับ");
       }
+      if (imageOnly && job.result.messages.some(m=>m.type==="text" && /https?:\/\//i.test(m.text))) {
+        const images=job.result.messages.filter(m=>m.type==="image");
+        return images.length?images:splitLineText("ผลเดิมมีเพียงลิงก์ ยังไม่มีภาพพร้อมส่งในแชตครับ");
+      }
       return job.result.messages;
     }
     const state={queued:"งานยังอยู่ในคิวครับ",running:"อาร์ตกำลังทำงานนี้อยู่ครับ เมื่อเสร็จระบบจะส่งผลกลับห้องนี้",needs_review:"งานสะดุดระหว่างประมวลผล ต้องตรวจสอบก่อนทำซ้ำครับ",failed:/timeout|aborted/i.test(job.error_detail||"")?"งานหมดเวลาประมวลผล ยังไม่ได้สร้างไฟล์สำเร็จครับ กรุณาสั่งสร้างไฟล์อีกครั้งพร้อมรายละเอียดเดิม":"งานยังไม่สำเร็จครับ กรุณาสั่งใหม่พร้อมรายละเอียดเดิม"};
@@ -107,9 +111,10 @@ function createJobQueue({supabaseRequest,handlers,token,fetchImpl=fetch,log=cons
     try {
       const filter=format?"&payload->>format=eq."+encodeURIComponent(format):"";
       const rows=await supabaseRequest("ttm_ai_jobs?select=created_at,finished_at&scope_id=eq."+encodeURIComponent(scopeId)+
-        "&kind=eq."+encodeURIComponent(kind)+filter+"&status=eq.completed&finished_at=not.is.null&order=finished_at.desc&limit=8",{method:"GET"});
+        "&kind=eq."+encodeURIComponent(kind)+filter+"&status=eq.completed&finished_at=not.is.null&order=finished_at.desc&limit=8",{method:"GET",signal:AbortSignal.timeout(2000)});
       const times=rows.map(r=>Date.parse(r.finished_at)-Date.parse(r.created_at)).filter(n=>n>0);
-      if (times.length>=3) {
+      if (times.length===1) return "มีประวัติงานประเภทนี้ 1 งานในห้อง ใช้เวลารวมคิว "+Math.max(1,Math.ceil(times[0]/60000))+" นาที";
+      if (times.length>=2) {
         const minutes=n=>Math.max(1,Math.ceil(n/60000));
         return "งานประเภทนี้ "+times.length+" งานล่าสุดในห้องใช้เวลารวมคิว "+minutes(Math.min(...times))+"–"+minutes(Math.max(...times))+" นาที";
       }

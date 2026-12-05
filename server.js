@@ -1013,7 +1013,7 @@ async function processTextEvent(event) {
   }
   const format=documentTools.requestedDocument(userText);
   const resendImage=require("./image-delivery").wantsOriginal(userText);
-  const sendImageResult=/^(?:@?อาร์ต\s*)?(?:ขอ|ส่ง)(?:เป็น)?(?:รูป|ภาพ)(?:ภาพ)?(?:ในแชต|มาเลย|ให้พี่|ที่ทำเสร็จ)(?:เลย|ด้วย|ค่ะ|ครับ|นะ|อาร์ต|\s)*$/iu.test(userText);
+  const sendImageResult=/^(?:@?อาร์ต\s*)?(?:ขอ|ส่ง)\s*(?:เป็น)?(?:รูปภาพ|รูป|ภาพ)\s*(?:(?:มา)?ในแช[ตท]|มาเลย|ให้พี่|ที่ทำเสร็จ)(?:เลย|ด้วย|ค่ะ|ครับ|นะ|อาร์ต|เท่านั้น|\s)*$/iu.test(userText);
   // A short follow-up must inspect the stored job, never ask the chat model
   // to guess whether a file exists or whether it can create one.
   if(!format&&!resendImage&&(sendImageResult||require("./background-jobs").wantsJobFollowup(userText))){
@@ -1358,7 +1358,7 @@ async function loadLongTermMemory(scopeId,request) {
   )) || [];
   const terms=assistantContext.memoryKeywords(request);
   const matches=terms.length?await supabaseRequest("line_memories?select=display_name,memory_text,text_content,created_at&scope_id=eq."+
-    encodeURIComponent(scopeId)+"&message_type=in.(text,memory)&or=("+terms.map(term=>"text_content.ilike.*"+encodeURIComponent(term)+"*").join(",")+
+    encodeURIComponent(scopeId)+"&message_type=in.(text,memory)&or=("+terms.flatMap(term=>["text_content","memory_text"].map(field=>field+".ilike.*"+encodeURIComponent(term)+"*")).join(",")+
     ")&order=created_at.desc&limit=20",{method:"GET"}).catch(()=>[]):[];
   const seen=new Set();
   return [...rows,...(matches||[])].sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)).filter(r=>{
