@@ -731,6 +731,19 @@ async function convertLatestAttachmentToExcel(scopeId, displayName) {
   XLSX.utils.book_append_sheet(wb, wsItems, "รายการ");
 
   const xlsxBytes = Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
+  const reopened = XLSX.read(xlsxBytes, { type: "buffer" });
+  for (const sheetName of wb.SheetNames) {
+    const original = wb.Sheets[sheetName];
+    const sheet = reopened.Sheets[sheetName];
+    if (!sheet || sheet["!ref"] !== original["!ref"]) {
+      throw new Error("Generated workbook failed sheet validation");
+    }
+    for (const address of Object.keys(original).filter(key => !key.startsWith("!"))) {
+      if ((sheet[address]?.v ?? "") !== (original[address].v ?? "")) {
+        throw new Error("Generated workbook failed cell validation");
+      }
+    }
+  }
   const stem = String(source.fileName || "converted").replace(/\.[^.]+$/, "");
   const outName = `${stem}.xlsx`;
   cacheLiveFile(scopeId, outName, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsxBytes);
@@ -792,6 +805,8 @@ async function convertLatestExcelToPdf(scopeId, displayName) {
 
   const pdfBytes = await require("./branded-pdf").renderBrandedExcelPdf(source.bytes, source.fileName, thaiFont);
 
+  const reopened = await require("pdf-lib").PDFDocument.load(pdfBytes);
+  if (!reopened.getPageCount()) throw new Error("Generated PDF has no pages");
   const stem = String(source.fileName || "converted").replace(/\.xlsx$/i, "");
   const outName = `${stem}.pdf`;
   cacheLiveFile(scopeId, outName, "application/pdf", pdfBytes);
