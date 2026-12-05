@@ -21,7 +21,8 @@ function validateQuantities(spec,request) {
   const numeric=cell=>typeof cell==="number"?cell:
     typeof cell==="string" && /^-?\d+(?:,\d{3})*(?:\.\d+)?$/.test(cell.trim())?Number(cell.replace(/,/g,"")):NaN;
   // Apply only an explicit same-unit replacement to the requested working area.
-  const change=normalized.match(/(?:จาก\s*)?(\d+(?:\.\d+)?)\s*(?:ตร\.?\s*ม\.?|ตารางเมตร|m²)\s*(?:→|->|เปลี่ยนเป็น|แก้เป็น|ปรับเป็น|เป็น)\s*(\d+(?:\.\d+)?)\s*(?:ตร\.?\s*ม\.?|ตารางเมตร|m²)/iu);
+  const change=normalized.match(/(?:จาก\s*)?(\d+(?:\.\d+)?)\s*(?:ตร\.?\s*ม\.?|ตารางเมตร|m²)\s*(?:→|->|เปลี่ยนเป็น|แก้เป็น|ปรับเป็น|เป็น)\s*(\d+(?:\.\d+)?)\s*(?:ตร\.?\s*ม\.?|ตารางเมตร|m²)/iu) ||
+    normalized.match(/พื้นที่\s*(?:จาก\s*)?(\d+(?:\.\d+)?)\s*(?:→|->|เปลี่ยนเป็น|แก้เป็น|ปรับเป็น|เป็น)\s*(\d+(?:\.\d+)?)\s*(?:ตร\.?\s*ม\.?|ตารางเมตร|m²)/iu);
   for (const sheet of spec.sheets||[]) {
     const [heading,...rows]=sheet.rows||[];
     if (!Array.isArray(heading)) continue;
