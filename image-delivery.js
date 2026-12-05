@@ -23,22 +23,22 @@ async function originals(job, deps) {
       candidates.set(String(row.lineMessageId), {name:row.fileName, bytes:row.bytes, time:row.savedAt});
   }
   // Archive lookup always uses the command's LINE scope and real inbound message IDs.
-  let query = "line_memories?select=line_message_id,file_name,storage_bucket,storage_path,created_at&scope_id=eq."+
-    encodeURIComponent(job.scope_id)+"&message_type=eq.file&line_message_id=not.is.null&mime_type=in.(image/png,image/jpeg,image/webp)";
+  let query = "line_memories?select=id,line_message_id,file_name,storage_bucket,storage_path,created_at&scope_id=eq."+
+    encodeURIComponent(job.scope_id)+"&message_type=eq.file&mime_type=in.(image/png,image/jpeg,image/webp)";
   if (quotedId && !names.length && !batch) query += "&line_message_id=eq."+encodeURIComponent(quotedId);
   for (let offset=0;!(quotedId && !batch && !names.length && candidates.has(String(quotedId)));offset+=100) {
     const rows = await deps.supabaseRequest(query+"&order=created_at.desc,id.desc&limit=100&offset="+offset,{method:"GET"});
     if (!Array.isArray(rows)) throw Error("Image archive unavailable");
     for (const row of rows) {
-      const id=String(row.line_message_id);
+      const id=row.line_message_id ? String(row.line_message_id) : `archive:${row.id}`;
       if (row.storage_path && row.storage_bucket && !candidates.has(id))
         candidates.set(id,{name:row.file_name,bucket:row.storage_bucket,path:row.storage_path,time:Date.parse(row.created_at)});
     }
-    if (rows.length<100 || (!names.length && !batch)) break;
+    if (rows.length<100 || (quotedId && !names.length && !batch)) break;
   }
   const ordered=[...candidates.values()].sort((a,b)=>b.time-a.time);
   let chosen;
-  if (names.length) chosen=names.map(n=>ordered.find(r=>r.name.toLowerCase()===n.toLowerCase()));
+  if (names.length) chosen=names.map(n=>ordered.find(r=>String(r.name || '').toLowerCase()===n.toLowerCase()));
   else if (quotedId && !batch) chosen=[candidates.get(String(quotedId))];
   else {
     const anchor=quotedId?candidates.get(String(quotedId)):ordered[0];
