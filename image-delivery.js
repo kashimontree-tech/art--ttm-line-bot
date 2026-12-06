@@ -55,7 +55,10 @@ async function originals(job, deps) {
 }
 
 async function renderLineImage(bytes, logoPath, text) {
-  let image=sharp(bytes).rotate();
+  if (!Buffer.isBuffer(bytes) || !bytes.length) throw Error("Missing original image bytes");
+  const source = await sharp(bytes,{failOn:"warning"}).metadata();
+  if (!source.width || !source.height || (source.pages || 1)>1) throw Error("Invalid or unsupported original image");
+  let image=sharp(bytes,{failOn:"warning"}).rotate();
   if (logoPath) {
     const base=await image.png().toBuffer({resolveWithObject:true});
     const logo=await sharp(logoPath).resize({width:Math.max(1,Math.round(Math.min(base.info.width,base.info.height)*0.18))}).png().toBuffer();
@@ -66,6 +69,8 @@ async function renderLineImage(bytes, logoPath, text) {
   const full=await image.png().toBuffer();
   if (full.length>10*1024*1024) throw Error("Image exceeds LINE original limit");
   const preview=await sharp(full).resize({width:360,height:360,fit:"inside",withoutEnlargement:true}).flatten({background:"#fff"}).jpeg({quality:75}).toBuffer();
+  const [verifiedFull, verifiedPreview] = await Promise.all([sharp(full,{failOn:"warning"}).raw().toBuffer({resolveWithObject:true}),sharp(preview,{failOn:"warning"}).raw().toBuffer({resolveWithObject:true})]);
+  if (!verifiedFull.info.width || !verifiedPreview.info.width || preview.length>1024*1024) throw Error("Image delivery validation failed");
   return {full,preview};
 }
 const companyLogo=path.join(__dirname,"ttm-logo.webp");
