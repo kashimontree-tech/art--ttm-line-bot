@@ -32,11 +32,13 @@ function lineTarget(scope) {
 
 function createJobQueue({supabaseRequest,handlers,token,fetchImpl=fetch,log=console.error}) {
   let busy=false;
+  let wakeRequested=false;
   const patch=(id,data)=>supabaseRequest("ttm_ai_jobs?id=eq."+encodeURIComponent(id),{method:"PATCH",prefer:"return=minimal",body:JSON.stringify(data)});
   async function enqueue({scopeId,requesterId,messageId,kind,payload}) {
     lineTarget(scopeId);
     if(!requesterId||!messageId||!handlers[kind])throw Error("Invalid job request");
     const rows=await supabaseRequest("ttm_ai_jobs?on_conflict=line_message_id",{method:"POST",prefer:"resolution=ignore-duplicates,return=representation",body:JSON.stringify([{scope_id:scopeId,requester_id:requesterId,line_message_id:String(messageId),kind,payload}])});
+    if(rows?.[0]) { wakeRequested=true; setImmediate(()=>void tick()); }
     return rows?.[0]||null;
   }
   async function deliver(job) {
@@ -55,6 +57,8 @@ function createJobQueue({supabaseRequest,handlers,token,fetchImpl=fetch,log=cons
   async function tick() {
     if(busy)return;
     busy=true;
+    wakeRequested=false;
+    let claimed=false;
     try {
       // Never rerun an interrupted paid operation automatically.
       await supabaseRequest("ttm_ai_jobs?status=eq.running&started_at=lt."+encodeURIComponent(new Date(Date.now()-20*60000).toISOString()),{
@@ -63,6 +67,7 @@ function createJobQueue({supabaseRequest,handlers,token,fetchImpl=fetch,log=cons
       for(const job of pending){try{await deliver(job)}catch(e){log("LINE result transport unavailable",job.id,e.message);await patch(job.id,{delivery_attempts:(job.delivery_attempts||0)+1,delivery_next_at:new Date(Date.now()+60000*2**Math.min(job.delivery_attempts||0,4)).toISOString()});}}
       const rows=await supabaseRequest("rpc/ttm_claim_ai_job",{method:"POST",body:"{}"});
       const job=rows?.[0];if(!job)return;
+      claimed=true;
       let result,status="completed",error_detail=null;
       try {
         lineTarget(job.scope_id);
@@ -78,7 +83,7 @@ function createJobQueue({supabaseRequest,handlers,token,fetchImpl=fetch,log=cons
       await patch(job.id,{status,result,error_detail,finished_at:new Date().toISOString()});
       // Output is committed before transport. A send failure must never regenerate a paid output.
       try{await deliver({...job,status,result})}catch(e){log("LINE job output retained for retry",job.id,e.message);await patch(job.id,{delivery_attempts:1,delivery_next_at:new Date(Date.now()+60000).toISOString()});}
-    } catch(e){log("AI queue unavailable",e.message)} finally{busy=false;}
+    } catch(e){log("AI queue unavailable",e.message)} finally{busy=false;if(claimed||wakeRequested)setImmediate(()=>void tick());}
   }
   async function status(scopeId) {
     lineTarget(scopeId);
