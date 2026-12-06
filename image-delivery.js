@@ -15,7 +15,7 @@ async function originals(job, deps) {
   const {text, quotedId} = job.payload;
   const names = [...new Set(text.match(/[\wก-๙.-]+\.(?:png|jpe?g|webp)\b/gi) || [])];
   const count = countRequested(text);
-  const batch = count > 1 || /ทุกรูป|ทุกภาพ|รูปทั้งหมด|ภาพทั้งหมด/.test(text);
+  const batch = count > 1 || /ทุกรูป|ทุกภาพ|รูปทั้งหมด|ภาพทั้งหมด|รูปทั้ง\s*\d+|ภาพทั้ง\s*\d+/.test(text);
   const cache = deps.liveFileCache?.get(job.scope_id) || [];
   const candidates = new Map();
   for (const row of cache) {
@@ -38,7 +38,7 @@ async function originals(job, deps) {
   }
   const ordered=[...candidates.values()].sort((a,b)=>b.time-a.time);
   let chosen;
-  if (names.length) chosen=names.map(n=>ordered.find(r=>r.name.toLowerCase()===n.toLowerCase()));
+  if (names.length) chosen=names.map(n=>{ const matches=ordered.filter(r=>r.name?.toLowerCase()===n.toLowerCase()); return matches.length===1?matches[0]:undefined; });
   else if (quotedId && !batch) chosen=[candidates.get(String(quotedId))];
   else {
     const anchor=quotedId?candidates.get(String(quotedId)):ordered[0];
@@ -47,7 +47,7 @@ async function originals(job, deps) {
     const explicitLatest=/(?:ล่าสุด|เมื่อกี้|ที่เพิ่งส่ง)/.test(text);
     if (!quotedId && !explicitLatest && (!anchor || Date.now()-anchor.time>600000 || /UNO|Siam Center|ซักเลย|สาขา/i.test(text)))
       return {issue:"กรุณาตอบกลับภาพต้นฉบับในห้องนี้ หรือระบุชื่อไฟล์เพื่อเลือกงานให้ตรงโครงการ"};
-    chosen=batch?recent.reverse():[anchor];
+    // Never infer a multi-image set from timestamps alone. Require explicit file identities.\n    if (batch) return {issue:"เพื่อป้องกันภาพผิดหรือไม่ครบ กรุณาระบุชื่อไฟล์ต้นฉบับทุกภาพที่ต้องการ"};\n    chosen=[anchor];
   }
   if (!chosen.length || chosen.some(r=>!r) || (count && chosen.length!==count))
     return {issue:"จำนวนหรือชื่อภาพต้นฉบับในห้องนี้ไม่ตรงคำสั่ง กรุณาระบุชื่อไฟล์ที่ต้องใช้"};
