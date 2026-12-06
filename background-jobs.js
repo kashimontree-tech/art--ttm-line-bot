@@ -74,6 +74,8 @@ function createJobQueue({supabaseRequest,handlers,token,fetchImpl=fetch,log=cons
         if(!handlers[job.kind])throw Error("Unsupported job kind");
         result=await handlers[job.kind](job);
         if(!Array.isArray(result?.messages)||!result.messages.length)throw Error("Empty job output");
+        // Image artifacts must be delivered as native LINE image messages, never text links.
+        if(job.kind==="image" && (result.url || result.fileName) && !result.messages.every(m=>m.type==="image" && /^https:\/\//i.test(m.originalContentUrl||"") && /^https:\/\//i.test(m.previewImageUrl||""))) throw Error("Image artifact requires native LINE image delivery");
         if(job.payload?.internalTest===true)result.silent=true;
       } catch(e) {
         log("AI job failed",job.id,e.message);
