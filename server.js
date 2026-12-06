@@ -701,6 +701,21 @@ async function convertLatestAttachmentToExcel(scopeId, displayName) {
   const doc = parsed.document || {};
   const items = Array.isArray(parsed.items) ? parsed.items : [];
 
+  // Issue 7: reject inconsistent extracted line arithmetic before generating Excel.
+  const numericAmount = value => {
+    if (value === null || value === undefined || String(value).trim() === "") return null;
+    const raw = String(value).trim().replace(/[,\s฿]/g,"");
+    return /^-?\d+(?:\.\d+)?$/.test(raw) && Number.isFinite(Number(raw)) ? Number(raw) : null;
+  };
+  for (const [index,item] of items.entries()) {
+    const qty=numericAmount(item.qty), price=numericAmount(item.unit_price), amount=numericAmount(item.amount);
+    if (qty!==null && price!==null && amount!==null && Math.abs(qty*price-amount)>0.011)
+      throw Error("ตรวจยอดรายการ "+(index+1)+" ไม่ผ่าน: จำนวนคูณราคาต่อหน่วยไม่ตรงยอดเงิน");
+  }
+  const subtotal=numericAmount(doc.subtotal), vat=numericAmount(doc.vat), total=numericAmount(doc.grand_total);
+  if (subtotal!==null && vat!==null && total!==null && Math.abs(subtotal+vat-total)>0.011)
+    throw Error("ตรวจยอดสุทธิไม่ผ่าน: ยอดก่อนภาษีบวก VAT ไม่ตรงยอดสุทธิ");
+
   const summaryRows = [
     ["ประเภทเอกสาร", doc.document_type || ""],
     ["เลขที่", doc.number || ""],
