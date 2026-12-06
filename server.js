@@ -349,6 +349,11 @@ async function uploadSupabaseFile(bytes, scopeId, messageId, fileName, mime) {
     }
   );
   if (!response.ok) throw new Error(`Supabase storage error ${response.status}: ${await response.text()}`);
+  if (!/^\d+$/.test(String(messageId)) && /\.(?:xlsx|pdf)$/i.test(fileName)) {
+    const downloaded = await downloadSupabaseFile(bucket, storagePath);
+    if (!downloaded.equals(Buffer.from(bytes))) throw new Error("Stored document differs from original; delivery blocked");
+    await require("./document-checks").checkBytes(downloaded,fileName);
+  }
   return { bucket, storagePath };
 }
 
