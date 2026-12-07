@@ -41,7 +41,7 @@ function createBridge(deps, config = process.env) {
   const tools = [
     {name:'list_groups',description:'List owner-authorized groups, including registered groups when explicitly enabled. Resolve the exact destination; registry presence does not prove current bot membership.',inputSchema:{type:'object',properties:{},additionalProperties:false}},
     {name:'list_files',description:'List stored originals in one allowed group, newest first. Page with offset; filter filenames with query.',inputSchema:schema({query:{type:'string',maxLength:200},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:100}})},
-    {name:'get_file',description:'Get a 15-minute download link to a stored LINE original. Download and save separately through ChatGPT Library; this tool does not save to Library.',inputSchema:schema({id:{type:'string'}},['id'])},
+    {name:'get_file',description:'Verify original bytes are readable, return SHA-256 and a 15-minute download link to a stored LINE original. Download and save separately through ChatGPT Library; this tool does not save to Library.',inputSchema:schema({id:{type:'string'}},['id'])},
     {name:'import_file',description:'Store a ChatGPT file in the TTM app archive for the specified group, without sending to LINE. Base64 bytes, up to 12 MiB. Returns an indexed ID after readback verification.',inputSchema:schema({name:{type:'string',maxLength:160},base64:{type:'string'}},['name','base64'])},
     {name:'send_file',description:'Send an archived file to the explicitly selected LINE group. Small JPEG/PNG files appear as images; other files are download links. Requires user instruction to send. Reuse request_id only for an identical retry. Reports API acceptance, not confirmed receipt.',inputSchema:schema({id:{type:'string'},request_id:{type:'string'},caption:{type:'string',maxLength:1000}},['id','request_id'])},
     {name:'get_file_activity',description:'List distinct people who requested a file link or explicitly acknowledged reading. Not LINE read receipts or proof of download.',inputSchema:schema({id:{type:'string'}},['id'])},
@@ -67,7 +67,9 @@ function createBridge(deps, config = process.env) {
     }
     if (name === 'get_file') {
       const f = await fileOf(args);
-      return {id:f.id,name:f.file_name,mime:f.mime_type,url:await deps.createSupabaseSignedUrl(f.storage_bucket,f.storage_path,900),expires_in:900,chatgpt_library_saved:false};
+      const bytes = await deps.downloadSupabaseFile(f.storage_bucket,f.storage_path);
+      if (!Buffer.isBuffer(bytes) || !bytes.length) throw Error('Stored original verification failed');
+      return {id:f.id,name:f.file_name,mime:f.mime_type,size:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),original_read_verified:true,url:await deps.createSupabaseSignedUrl(f.storage_bucket,f.storage_path,900),expires_in:900,chatgpt_library_saved:false};
     }
     if (name === 'import_file') {
       const scope = await scopeOf(args);
