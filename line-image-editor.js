@@ -7,6 +7,8 @@ module.exports=async function editLineImages(job,deps,publish) {
   const {chosen,issue}=await originals(job,deps);
   if (issue) return {messages:[{type:"text",text:issue}]};
   const logo=/โลโก้|logo/i.test(p.text) && !/(?:ลบ|ตัด|เอาออก|ไม่(?:ต้อง)?ใส่)\s*(?:โลโก้|logo)/i.test(p.text);
+  if (logo && /ซักเลย|suk\s*loei/i.test(p.text))
+    return {messages:[{type:"text",text:"ระงับการแก้ภาพ: ยังไม่มีไฟล์โลโก้ร้านซักเลยต้นฉบับที่ยืนยันแล้ว ห้ามใช้โลโก้ TTM หรือสร้างโลโก้ทดแทน"}]};
   if (logo && !/TTM|ทีทีเอ็ม|โลโก้(?:บริษัท|ทอง|วงกลม)/i.test(p.text))
     return {messages:[{type:"text",text:"กรุณาระบุแบรนด์ของโลโก้ที่ต้องการ เพื่อใช้ไฟล์ต้นฉบับให้ตรงงาน"}]};
   const logoOnly=logo && /(?:ใส่|เพิ่ม|วาง|ติด)\s*(?:เฉพาะ|แค่)?\s*(?:โลโก้|logo)/i.test(p.text)
@@ -18,7 +20,7 @@ module.exports=async function editLineImages(job,deps,publish) {
       if (bytes.length>20*1024*1024) throw Error("Source image exceeds editing limit");
       const fd=new FormData();
       fd.append("model",process.env.OPENAI_IMAGE_EDIT_MODEL||"gpt-image-1.5");
-      fd.append("prompt","Edit only the requested elements of this supplied photograph. Preserve its subject and text. Do not draw a new logo; any requested company badge is composited separately. Request: "+p.text);
+      fd.append("prompt","Edit only the requested elements of this supplied photograph. Preserve its subject and text. Never draw, imitate or regenerate any official logo, including TTM and Sukloei (ซักเลย); requested logos must be composited separately from original files. Request: "+p.text);
       fd.append("image[]",new Blob([await sharp(bytes).png().toBuffer()],{type:"image/png"}),"source.png");
       const response=await (deps.fetchImpl||fetch)("https://api.openai.com/v1/images/edits",{method:"POST",headers:{Authorization:"Bearer "+deps.key},body:fd,signal:AbortSignal.timeout(180000)});
       if (!response.ok) throw Error("Image edit failed: "+response.status);
