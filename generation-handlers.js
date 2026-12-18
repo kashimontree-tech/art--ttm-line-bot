@@ -93,9 +93,13 @@ function createGenerationHandlers(deps) {
       return require("./line-image-editor")(job,deps,publish);
     const count=images.countRequested(p.text)||1;
     const mentionsLogo=/โลโก้|logo/i.test(p.text);
-    const company=mentionsLogo && /TTM|ทีทีเอ็ม|โลโก้บริษัท/i.test(p.text) && !/ไม่(?:ต้อง)?ใส่โลโก้|ลบโลโก้/.test(p.text);
+    const omitLogo=/(?:ไม่(?:ต้อง)?ใส่|ลบ|ตัด)\s*(?:โลโก้|logo)/i.test(p.text);
+    const laundry=mentionsLogo && /ซักเลย|suk\s*loei/i.test(p.text);
+    const company=mentionsLogo && /TTM|ทีทีเอ็ม|โลโก้บริษัท/i.test(p.text) && !omitLogo;
+    if (mentionsLogo && !omitLogo && (laundry || !company))
+      return {messages:splitLineText("ระงับการสร้างภาพ: ยังไม่มีไฟล์โลโก้ต้นฉบับของแบรนด์ที่ยืนยันแล้ว ห้ามสร้างโลโก้ทดแทน")};
     if(count>10) return {messages:splitLineText("คำสั่งสร้างภาพใหม่รองรับครั้งละ 10 ภาพ กรุณาแบ่งจำนวนภาพตามชุด")};
-    const data=await (await openai("images/generations",{model:process.env.OPENAI_IMAGE_EDIT_MODEL||"gpt-image-1.5",prompt:"Illustrative design. Never invent the official TTM logo. If requested leave the logo area blank for compositing. User request: "+p.text,size:"1536x1024",quality:"medium",n:count},240000)).json();
+    const data=await (await openai("images/generations",{model:process.env.OPENAI_IMAGE_EDIT_MODEL||"gpt-image-1.5",prompt:"Illustrative design. Never draw, invent, imitate or regenerate any official logo, including TTM and Sukloei (ซักเลย). Leave logo areas blank for original-file compositing. User request: "+p.text,size:"1536x1024",quality:"medium",n:count},240000)).json();
     if(data.data?.length!==count || data.data.some(x=>!x.b64_json)) throw Error("Incomplete image result");
     const results=[];
     for(const item of data.data) {
